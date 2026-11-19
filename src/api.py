@@ -6,6 +6,7 @@ from pathlib import Path
 
 import chromadb
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sentence_transformers import SentenceTransformer
 
@@ -17,10 +18,16 @@ from src.parse_corpus import (
     parse_pdf,
     parse_txt,
 )
+from src.rag_engine import (
+    DEFAULT_LLM_MODEL,
+    generate_rag_answer,
+    list_ollama_models,
+)
 
 CHROMA_DIR = Path("data/chroma_db")
 COLLECTION_NAME = "neurolex_corpus"
 
+# État global chargé une seule fois au démarrage du serveur
 state: dict = {
     "model": None,
     "chroma_client": None,
@@ -39,9 +46,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="NeuroLex RAG API",
-    description="API REST d'indexation et de recherche sémantique sur l'histoire de l'IA (1950–2024).",
-    version="1.1.0",
+    description="API REST d'indexation, de recherche sémantique et de génération RAG sur l'histoire de l'IA (1950–2024).",
+    version="1.2.0",
     lifespan=lifespan,
+)
+
+# Autorise les appels depuis le futur front-end web (Étape 6)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -64,6 +79,32 @@ class SearchRequest(BaseModel):
         default=None,
         examples=[None],
         description="Filtre optionnel par format : pdf, html, docx ou txt (laisser null pour tout chercher)",
+    )
+
+
+class AskRequest(BaseModel):
+    question: str = Field(
+        ...,
+        min_length=3,
+        examples=["Quel score BLEU le modèle Transformer atteint-il sur WMT 2014 ?"],
+        description="Question en langage naturel posée au système RAG",
+    )
+    top_k: int = Field(default=5, ge=1, le=10, description="Nombre de passages injectés dans le contexte")
+    model_name: str = Field(
+        default=DEFAULT_LLM_MODEL,
+        examples=["llama3.1:8b-instruct-q4_K_M", "qwen2.5:7b", "mistral:7b"],
+        description="Nom du modèle Ollama local à utiliser",
+    )
+    min_score: float = Field(
+        default=0.81,
+        ge=0.0,
+        le=1.0,
+        description="Seuil minimal de similarité cosinus pour accepter un passage",
+    )
+    format_filter: str | None = Field(
+        default=None,
+        examples=[None],
+        description="Filtre optionnel par format : pdf, html, docx ou txt",
     )
 
 
@@ -132,6 +173,15 @@ def list_indexed_documents():
         "total_documents": len(documents),
         "total_chunks": collection.count(),
         "documents": documents,
+    }
+
+
+@app.get("/models")
+def get_available_models():
+    """Liste les modèles LLM locaux disponibles dans Ollama."""
+    return {
+        "default_model": DEFAULT_LLM_MODEL,
+        "models": list_ollama_models(),
     }
 
 
@@ -293,3 +343,26 @@ def search_corpus(req: SearchRequest):
         "total_retourne": len(passages),
         "resultats": passages,
     }
+
+
+@app.post("/ask")
+def ask_rag(req: AskRequest):
+    """Pipeline RAG complet : recherche sémantique ChromaDB + génération locale Ollama avec sources."""
+    search_res = search_corpus(
+        SearchRequest(
+            query=req.question,
+            top_k=req.top_k,
+            format_filter=req.format_filter,
+        )
+    )
+    try:
+        rag_result = generate_rag_answer(
+            question=req.question,
+            passages=search_res["resultats"],
+            model_name=req.model_name,
+            min_score=req.min_score,
+        )
+    except RuntimeError as err:
+        raise HTTPException(status_code=503, detail=str(err)) from err
+
+    return rag_result
