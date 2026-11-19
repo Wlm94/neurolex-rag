@@ -222,4 +222,8 @@ __marimo__/
 # Dossier des 20 fichiers
 data/raw/
 
+# Dossier des fichiers traités
 data/processed/
+
+# Dossier de la base de données Chroma
+data/chroma_db/
