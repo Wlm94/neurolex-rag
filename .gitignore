@@ -221,3 +221,5 @@ __marimo__/
 
 # Dossier des 20 fichiers
 data/raw/
+
+data/processed/
