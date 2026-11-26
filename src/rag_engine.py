@@ -49,7 +49,7 @@ def generate_rag_answer(
     question: str,
     passages: list[dict],
     model_name: str = DEFAULT_LLM_MODEL,
-    min_score: float = 0.81,
+    min_score: float = 0.83,
 ) -> dict:
     """Orchestre le verrou anti-hallucination, l'appel à Ollama et la traçabilité des sources."""
     t0 = time.time()
@@ -100,7 +100,10 @@ def generate_rag_answer(
         ) from exc
 
     answer_text = data.get("message", {}).get("content", "").strip()
-    is_out_of_corpus = FALLBACK_MESSAGE.lower() in answer_text.lower()
+    if answer_text.startswith(FALLBACK_MESSAGE):
+        answer_text = FALLBACK_MESSAGE
+
+    is_out_of_corpus = answer_text == FALLBACK_MESSAGE
 
     unique_sources = []
     seen = set()
@@ -116,6 +119,7 @@ def generate_rag_answer(
                     "format": p["format"],
                     "url": p["url"],
                     "score_similarite": p["score_similarite"],
+                    "extrait": p["extrait"],
                 })
 
     return {

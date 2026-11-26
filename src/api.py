@@ -51,7 +51,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Autorise les appels depuis le futur front-end web (Étape 6)
+# Autorise les appels depuis le front-end web (Étape 6)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -96,7 +96,7 @@ class AskRequest(BaseModel):
         description="Nom du modèle Ollama local à utiliser",
     )
     min_score: float = Field(
-        default=0.81,
+        default=0.83,
         ge=0.0,
         le=1.0,
         description="Seuil minimal de similarité cosinus pour accepter un passage",
