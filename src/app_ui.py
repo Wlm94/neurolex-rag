@@ -1,5 +1,23 @@
 import httpx
+import plotly.express as px
 import streamlit as st
+import sys
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import httpx
+import plotly.express as px
+import streamlit as st
+from src.analytics import (
+    compute_chunks_per_document,
+    compute_corpus_kpis,
+    compute_format_distribution,
+    compute_top_keywords,
+    load_corpus_dataframes,
+)
 
 API_BASE_URL = "http://127.0.0.1:8000"
 
@@ -76,6 +94,11 @@ def render_sources(sources: list[dict]) -> None:
                 st.divider()
 
 
+@st.cache_data
+def get_cached_analytics():
+    return load_corpus_dataframes()
+
+
 # --- Barre latérale ---
 with st.sidebar:
     st.title("⚙️ Paramètres RAG")
@@ -139,32 +162,15 @@ st.caption(
     "Assistant documentaire local et souverain · Réponses ancrées exclusivement dans le corpus de 21 sources."
 )
 
-tab_chat, tab_docs = st.tabs(["💬 Chat documentaire", "📚 Corpus indexé"])
+tab_chat, tab_analytics, tab_docs = st.tabs(
+    ["💬 Chat documentaire", "📊 Analyse exploratoire", "📚 Corpus indexé"]
+)
 
-with tab_docs:
-    docs = fetch_documents()
-    if docs:
-        st.markdown(f"**{len(docs)} documents** actuellement stockés dans ChromaDB :")
-        st.dataframe(
-            docs,
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                "fichier": "Fichier",
-                "titre": "Titre",
-                "format": "Format",
-                "nb_chunks": "Chunks",
-                "url": st.column_config.LinkColumn("Lien source"),
-            },
-        )
-    else:
-        st.info("Aucun document récupéré. Vérifie que l'API FastAPI est démarrée.")
-
+# ==================== ONGLET 1 : CHAT DOCUMENTAIRE ====================
 with tab_chat:
     if "messages" not in st.session_state:
         st.session_state["messages"] = []
 
-    # Suggestions rapides lorsque le chat est vide
     if not st.session_state["messages"]:
         st.markdown("##### 💡 Exemples de questions à tester :")
         examples = [
@@ -180,7 +186,6 @@ with tab_chat:
                 st.session_state["pending_prompt"] = clean_q
                 st.rerun()
 
-    # Historique de la conversation
     for msg in st.session_state["messages"]:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
@@ -251,3 +256,169 @@ with tab_chat:
                 except httpx.HTTPStatusError as exc:
                     detail = exc.response.json().get("detail", str(exc))
                     st.error(f"❌ Erreur API ({exc.response.status_code}) : {detail}")
+
+# ==================== ONGLET 2 : ANALYSE EXPLORATOIRE (DATAVIZ) ====================
+with tab_analytics:
+    try:
+        df_docs, df_chunks = get_cached_analytics()
+        kpis = compute_corpus_kpis(df_docs, df_chunks)
+
+        # 1. Bandeau d'indicateurs clés (KPIs)
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("📄 Documents sources", f"{kpis['nb_documents']} fichiers", f"{kpis['total_pages']} pages")
+        c2.metric("🧩 Passages indexés", f"{kpis['nb_chunks']:,}".replace(",", " "))
+        c3.metric("🔤 Volume textuel", f"{kpis['total_caracteres']:,}".replace(",", " ") + " car.")
+        c4.metric("📏 Taille moyenne chunk", f"{kpis['chunk_mean']} car.", f"médiane : {kpis['chunk_median']}")
+
+        st.divider()
+
+        # 2. Ligne 1 : Répartition par format + Top mots-clés
+        col_left, col_right = st.columns(2)
+
+        with col_left:
+            st.subheader("Répartition des documents par format")
+            df_fmt = compute_format_distribution(df_docs, df_chunks)
+            fig_fmt = px.pie(
+                df_fmt,
+                names="format",
+                values="nb_documents",
+                hole=0.45,
+                color="format",
+                color_discrete_map={
+                    "pdf": "#6366F1",
+                    "html": "#10B981",
+                    "docx": "#F59E0B",
+                    "txt": "#EC4899",
+                },
+                hover_data=["nb_chunks", "total_caracteres"],
+            )
+            fig_fmt.update_traces(textposition="inside", textinfo="percent+label")
+            fig_fmt.update_layout(
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(t=20, b=20, l=10, r=10),
+                legend_title_text="Format",
+            )
+            st.plotly_chart(fig_fmt, use_container_width=True)
+            st.caption(
+                "Les articles scientifiques PDF (10) et pages Wikipédia HTML (7) constituent le cœur du corpus, "
+                "complétés par 2 DOCX et 2 TXT."
+            )
+
+        with col_right:
+            st.subheader("Mots-clés stratégiques les plus fréquents")
+            kw_fmt = st.selectbox(
+                "Filtrer l'analyse lexicale par format :",
+                options=["Tous", "pdf", "html", "docx", "txt"],
+                key="kw_format_select",
+            )
+            df_kw = compute_top_keywords(df_chunks, top_n=12, format_filter=kw_fmt)
+            df_kw_sorted = df_kw.sort_values(by="occurrences", ascending=True)
+
+            fig_kw = px.bar(
+                df_kw_sorted,
+                x="occurrences",
+                y="mot_cle",
+                orientation="h",
+                color="occurrences",
+                color_continuous_scale="Purples",
+                labels={"occurrences": "Occurrences", "mot_cle": "Terme"},
+            )
+            fig_kw.update_layout(
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                coloraxis_showscale=False,
+                margin=dict(t=10, b=20, l=10, r=10),
+                height=370,
+            )
+            st.plotly_chart(fig_kw, use_container_width=True)
+
+        st.divider()
+
+        # 3. Ligne 2 : Histogramme de taille des passages + Volume par document
+        col_hist, col_doc_vol = st.columns(2)
+
+        with col_hist:
+            st.subheader("Distribution de la taille des passages (caractères)")
+            fig_hist = px.histogram(
+                df_chunks,
+                x="char_len",
+                nbins=30,
+                color="format",
+                labels={"char_len": "Taille du passage (caractères)", "count": "Nombre de chunks"},
+                color_discrete_map={
+                    "pdf": "#6366F1",
+                    "html": "#10B981",
+                    "docx": "#F59E0B",
+                    "txt": "#EC4899",
+                },
+            )
+            fig_hist.add_vline(
+                x=kpis["chunk_mean"],
+                line_dash="dash",
+                line_color="#FBBF24",
+                annotation_text=f"Moyenne : {kpis['chunk_mean']} car.",
+            )
+            fig_hist.update_layout(
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(t=20, b=20, l=10, r=10),
+                bargap=0.05,
+            )
+            st.plotly_chart(fig_hist, use_container_width=True)
+            st.caption(
+                "La forte concentration entre 650 et 800 caractères confirme la régularité du découpage "
+                "récursif (`chunk_size=800`) ; les passages plus courts correspondent aux fins de pages/sections."
+            )
+
+        with col_doc_vol:
+            st.subheader("Nombre de passages indexés par document")
+            df_vol = compute_chunks_per_document(df_chunks)
+            fig_vol = px.bar(
+                df_vol,
+                x="nb_chunks",
+                y="fichier",
+                color="format",
+                orientation="h",
+                labels={"nb_chunks": "Nombre de chunks", "fichier": "Document"},
+                color_discrete_map={
+                    "pdf": "#6366F1",
+                    "html": "#10B981",
+                    "docx": "#F59E0B",
+                    "txt": "#EC4899",
+                },
+            )
+            fig_vol.update_layout(
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(t=20, b=20, l=10, r=10),
+                height=520,
+            )
+            st.plotly_chart(fig_vol, use_container_width=True)
+
+    except FileNotFoundError as err:
+        st.warning(str(err))
+
+# ==================== ONGLET 3 : CORPUS INDEXÉ ====================
+with tab_docs:
+    docs = fetch_documents()
+    if docs:
+        st.markdown(f"**{len(docs)} documents** actuellement stockés dans ChromaDB :")
+        st.dataframe(
+            docs,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "fichier": "Fichier",
+                "titre": "Titre",
+                "format": "Format",
+                "nb_chunks": "Chunks",
+                "url": st.column_config.LinkColumn("Lien source"),
+            },
+        )
+    else:
+        st.info("Aucun document récupéré. Vérifie que l'API FastAPI est démarrée.")

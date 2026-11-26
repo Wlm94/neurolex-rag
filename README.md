@@ -10,6 +10,7 @@ L'évolution des réseaux de neurones et des modèles de langage (1950–2024) :
 - `src/parse_corpus.py` : Pipeline d'extraction multi-formats, de nettoyage Regex et de normalisation Unicode.
 - `src/chunk_and_embed.py` : Découpage récursif, benchmark des tailles de chunks et vectorisation locale.
 - `src/rag_engine.py` : Moteur de génération RAG local (client Ollama, double verrou anti-hallucination, formatage du contexte et traçabilité des citations).
+- `src/analytics.py` : Module d'analyse statistique du corpus (KPIs, répartition par format, fréquences lexicales et distribution des chunks).
 - `src/api.py` : API REST FastAPI (`v1.2.0`) avec support CORS exposant l'indexation, la recherche sémantique et la génération RAG.
 - `src/app_ui.py` : Interface web conversationnelle Streamlit connectée à l'API REST avec traçabilité des sources et exploration du corpus.
 - `.streamlit/config.toml` : Configuration du thème sombre personnalisé de l'interface web.
@@ -79,6 +80,19 @@ L'évolution des réseaux de neurones et des modèles de langage (1950–2024) :
 - **Fil de discussion persistant** : conservation complète de l'historique des échanges et de leurs sources associées via `st.session_state`, complétée par des boutons de suggestions rapides.
 - **Traçabilité transparente** : sous chaque réponse générée, un volet dépliable `Sources mobilisées (N)` affiche le nom du fichier, le numéro de page exact, le score de similarité cosinus, le lien vers la source et l'extrait textuel mobilisé.
 - **Explorateur et robustesse** : onglet dédié listant les 21 documents indexés (`GET /documents`), vérification en direct de la disponibilité de l'API (`GET /status`) et messages d'erreur explicites sans plantage si le serveur est arrêté.
+
+## Choix techniques — Étape 7 (Dataviz et analyse exploratoire)
+
+| Brique technique | Options comparées | Choix retenu & Justification |
+| :--- | :--- | :--- |
+| **Visualisation interactive** | `Plotly` vs `Matplotlib` / `Seaborn` | **`Plotly` (`plotly.express`)** : graphiques interactifs (survol détaillé, zoom, filtrage dynamique) intégrés nativement à Streamlit via `st.plotly_chart` avec thème sombre harmonisé, contrairement aux exports statiques Matplotlib. |
+| **Traitement statistique** | `pandas` + `numpy` | **`pandas` + `numpy`** : chargement des JSON nettoyés et découpés (`corpus_clean.json`, `chunks.json`), calcul des indicateurs descriptifs (moyenne, médiane, écart-type) et extraction des fréquences lexicales avec filtrage des mots vides bilingues (FR/EN). |
+
+### Indicateurs et visualisations intégrés (`src/analytics.py` + onglet `Analyse exploratoire`)
+- **Bandeau KPIs** : volume global de documents (21), pages extraites, passages indexés (2 849), volume total en caractères et taille moyenne des chunks (665 car.).
+- **Répartition par format** : diagramme en anneau (`Donut`) comparant la part des formats `pdf`, `html`, `docx` et `txt`.
+- **Analyse lexicale stratégique** : histogramme horizontal des termes dominants du corpus avec filtre dynamique par format de document.
+- **Contrôle qualité du découpage** : distribution de la longueur des chunks en caractères (avec repère de la moyenne) et volume de passages générés par document source.
 
 ## Installation et exécution locale
 
