@@ -7,7 +7,8 @@ L'évolution des réseaux de neurones et des modèles de langage (1943–2024) :
 
 <p align="center">
   <img src="assets/Capture d’écran (461).png" alt="Interface Chat documentaire NeuroLex RAG" width="49%" />
-  <img src="assets/Capture d’écran (459).png" alt="Frise chronologique interactive de l'IA (1943–2024)" width="49%" />
+  <img src="assets/Capture d’écran (459).png" alt="Frise chronologique interactive de l'IA (1943–2024)" width="49%" />  
+  <img src="assets/question-hors-corpus.png" alt="Question hors corpus" width="49%" />
 </p>
 
 ## Architecture du système
